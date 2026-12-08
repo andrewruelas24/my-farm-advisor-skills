@@ -58,7 +58,7 @@ def test_event_summary_preserves_event_callout_and_measurement():
         "value": 30.0,
         "units": "mm total across event days",
         "panel": "precipitation",
-        "text": "Rain 30.0 mm · Apr 1–Apr 2",
+        "text": "30.0 mm of rain fell Apr 1–Apr 2",
     }
     summary = dashboard.build_event_summary([event], field_slug="il-r1", year=2023)
     assert summary["field_year"] == "il-r1_2023"
@@ -66,6 +66,57 @@ def test_event_summary_preserves_event_callout_and_measurement():
     assert summary["events"][0]["supporting_panel"] == "precipitation"
     assert summary["events"][0]["value"] == 30.0
     assert summary["events"][0]["units"] == "mm total across event days"
+
+
+def test_spi_event_callout_uses_plain_language():
+    events = dashboard.spi_events(
+        pd.DataFrame(
+            {
+                "date": [pd.Timestamp("2023-06-30")],
+                "spi_3": [-2.88],
+                "precip_3month_mm": [130.6],
+                "baseline_sample_n": [30],
+                "zero_probability": [0.0],
+            }
+        ),
+        {"dry_event_threshold": -1.0},
+    )
+    assert events[0]["text"] == "Three-month rain was unusually low in June"
+    assert events[0]["value"] == -2.88
+
+
+def test_panel_captions_use_plain_language_and_measured_values():
+    dates = pd.date_range("2023-04-01", periods=2)
+    aligned = pd.DataFrame(
+        {
+            "PRECTOTCORR": [1.0, 57.9],
+            "T2M_MAX": [20.0, 36.3],
+            "gdd_cumulative_c_day": [5.0, 1969.4],
+        },
+        index=dates,
+    )
+    observations = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2023-07-19", "2023-10-02"]),
+            "ndvi_mean": [0.59, 0.15],
+        }
+    )
+    spi = pd.DataFrame(
+        {
+            "date": [pd.Timestamp("2023-06-30")],
+            "spi_3": [-2.88],
+        }
+    )
+    captions = dashboard.build_panel_captions(aligned, observations, spi)
+    assert captions["ndvi"] == (
+        "Plant cover: 0.59 Jul 19 → 0.15 Oct 2"
+    )
+    assert captions["precipitation"] == (
+        "3-month rain much lower than usual in Jun; "
+        "daily peak: 57.9 mm on Apr 2"
+    )
+    assert captions["temperature"] == "Season high: 36.3°C on Apr 2"
+    assert captions["gdd"] == "Warmth built up: 1,969 degree-days by Apr 2"
 
 
 def test_capped_gdd_uses_base_floor_and_upper_cap():
@@ -130,7 +181,9 @@ def test_events_respect_duration_and_ndvi_gap_thresholds():
     assert kinds.count("ndvi_rapid_increase") == 1
     assert kinds.count("ndvi_dip") == 0
     assert all(event["text"] for event in events)
-    assert all("·" in event["text"] for event in events)
+    assert all(not any(term in event["text"] for term in ("Tmax", "T2M", "NDVI")) for event in events)
+    assert any("Daily highs reached" in event["text"] for event in events)
+    assert any("Plant-cover reading rose" in event["text"] for event in events)
     assert any("Apr" in event["text"] for event in events)
 
 
@@ -301,8 +354,12 @@ def test_dashboard_axes_share_identical_limits(tmp_path, monkeypatch):
         np.allclose((position[0], position[2]), (positions[0][0], positions[0][2]))
         for position in positions
     )
+    assert figure.axes[0].get_title(loc="right").startswith("Plant cover:")
+    assert figure.axes[1].get_title(loc="right").startswith("Daily peak:")
+    assert figure.axes[2].get_title(loc="right").startswith("Season high:")
+    assert figure.axes[3].get_title(loc="right").startswith("Warmth built up:")
     assert any(
-        patch.get_label() == "NDVI gap >1 d; integral excluded"
+        patch.get_label() == "Plant-cover total not estimated across gaps >1 days"
         for patch in figure.axes[0].patches
     )
     assert any(

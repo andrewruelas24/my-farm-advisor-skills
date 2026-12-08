@@ -570,6 +570,13 @@ def _date_span_label(start: pd.Timestamp, end: pd.Timestamp) -> str:
     return start_label if start == end else f"{start_label}–{end_label}"
 
 
+def _plain_date_phrase(start: pd.Timestamp, end: pd.Timestamp) -> str:
+    start_label = start.strftime("%b %-d")
+    if start == end:
+        return f"on {start_label}"
+    return f"from {start_label} to {end.strftime('%b %-d')}"
+
+
 def _contiguous_date_ranges(
     dates: pd.DatetimeIndex, condition: pd.Series
 ) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
@@ -623,8 +630,8 @@ def detect_events(
                 "value": float(values.sum()),
                 "units": "mm total across event days",
                 "text": (
-                    f"Rain {values.sum():.1f} mm · "
-                    f"{_date_span_label(dates[first], dates[last])}"
+                    f"{values.sum():.1f} mm of rain fell "
+                    f"{_plain_date_phrase(dates[first], dates[last])}"
                 ),
                 "panel": "precipitation",
             }
@@ -645,8 +652,8 @@ def detect_events(
                 "value": float(values.max()),
                 "units": "degC Tmax",
                 "text": (
-                    f"Tmax {values.max():.1f}°C · "
-                    f"{_date_span_label(dates[first], dates[last])}"
+                    f"Daily highs reached {values.max():.1f}°C "
+                    f"{_plain_date_phrase(dates[first], dates[last])}"
                 ),
                 "panel": "temperature",
             }
@@ -667,8 +674,8 @@ def detect_events(
                 "value": float(values.mean()),
                 "units": "degC mean T2M",
                 "text": (
-                    f"T2M avg {values.mean():.1f}°C · "
-                    f"{_date_span_label(dates[first], dates[last])}"
+                    f"Average temperature was {values.mean():.1f}°C "
+                    f"{_plain_date_phrase(dates[first], dates[last])}"
                 ),
                 "panel": "temperature",
             }
@@ -692,8 +699,9 @@ def detect_events(
                     "value": delta,
                     "units": "NDVI",
                     "text": (
-                        f"NDVI −{abs(delta):.2f} · "
-                        f"{_date_span_label(pd.Timestamp(previous['date']), pd.Timestamp(current['date']))}"
+                        f"Plant-cover reading fell {abs(delta):.2f} "
+                        f"between {pd.Timestamp(previous['date']):%b %-d} "
+                        f"and {pd.Timestamp(current['date']):%b %-d}"
                     ),
                     "panel": "ndvi",
                 }
@@ -711,8 +719,9 @@ def detect_events(
                     "value": delta,
                     "units": "NDVI",
                     "text": (
-                        f"NDVI +{delta:.2f} · "
-                        f"{_date_span_label(pd.Timestamp(previous['date']), pd.Timestamp(current['date']))}"
+                        f"Plant-cover reading rose {delta:.2f} "
+                        f"between {pd.Timestamp(previous['date']):%b %-d} "
+                        f"and {pd.Timestamp(current['date']):%b %-d}"
                     ),
                     "panel": "ndvi",
                 }
@@ -739,9 +748,7 @@ def spi_events(spi_context: pd.DataFrame, spi_config: dict[str, Any]) -> list[di
                 "value": float(row.spi_3),
                 "units": "standard deviations",
                 "panel": "precipitation",
-                "text": (
-                    f"SPI-3 {float(row.spi_3):.2f} · {timestamp:%b %Y}"
-                ),
+                "text": f"Three-month rain was unusually low in {timestamp:%B}",
             }
         )
     return events
@@ -804,6 +811,67 @@ def align_daily(
     for timestamp, value in ndvi_cumulative.items():
         aligned.loc[timestamp, "ndvi_cumulative_ndvi_day"] = value
     return aligned, segments, gaps
+
+
+def build_panel_captions(
+    aligned: pd.DataFrame,
+    observations: pd.DataFrame,
+    spi_context: pd.DataFrame | None,
+    *,
+    dry_event_threshold: float = -1.0,
+) -> dict[str, str]:
+    captions: dict[str, str] = {}
+    if observations.empty:
+        captions["ndvi"] = "No satellite plant-cover readings available"
+    else:
+        ordered = observations.sort_values("date")
+        peak = ordered.loc[ordered["ndvi_mean"].idxmax()]
+        latest = ordered.iloc[-1]
+        captions["ndvi"] = (
+            f"Plant cover: {peak['ndvi_mean']:.2f} "
+            f"{pd.Timestamp(peak['date']):%b %-d} → "
+            f"{latest['ndvi_mean']:.2f} {pd.Timestamp(latest['date']):%b %-d}"
+        )
+
+    rain = pd.to_numeric(aligned["PRECTOTCORR"], errors="coerce")
+    if rain.notna().any():
+        peak_rain_date = pd.Timestamp(rain.idxmax())
+        rain_caption = f"Daily peak: {float(rain.max()):.1f} mm on {peak_rain_date:%b %-d}"
+    else:
+        rain_caption = "No daily rain readings available"
+    if spi_context is not None and not spi_context.empty:
+        driest = spi_context.loc[spi_context["spi_3"].idxmin()]
+        if float(driest["spi_3"]) <= dry_event_threshold:
+            month = pd.Timestamp(driest["date"]).strftime("%b")
+            captions["precipitation"] = (
+                f"3-month rain much lower than usual in {month}; "
+                f"{rain_caption[0].lower() + rain_caption[1:]}"
+            )
+        else:
+            captions["precipitation"] = rain_caption
+    else:
+        captions["precipitation"] = rain_caption
+
+    highs = pd.to_numeric(aligned["T2M_MAX"], errors="coerce")
+    if highs.notna().any():
+        hottest_date = pd.Timestamp(highs.idxmax())
+        captions["temperature"] = (
+            f"Season high: {float(highs.max()):.1f}°C on {hottest_date:%b %-d}"
+        )
+    else:
+        captions["temperature"] = "No daily temperature readings available"
+
+    cumulative_gdd = pd.to_numeric(aligned["gdd_cumulative_c_day"], errors="coerce")
+    valid_gdd = cumulative_gdd.dropna()
+    if valid_gdd.empty:
+        captions["gdd"] = "Seasonal crop-heat total unavailable"
+    else:
+        final_date = pd.Timestamp(valid_gdd.index[-1])
+        captions["gdd"] = (
+            f"Warmth built up: {valid_gdd.iloc[-1]:,.0f} degree-days "
+            f"by {final_date:%b %-d}"
+        )
+    return captions
 
 
 def _event_priority(event: dict[str, Any]) -> tuple[float, ...]:
@@ -923,20 +991,6 @@ def _annotate_events(
     for panel, ax in axes.items():
         items = panel_events.get(panel, [])
         if not items:
-            ax.text(
-                0.99,
-                0.92,
-                (
-                    "No GDD event rules configured"
-                    if panel == "gdd"
-                    else "No configured events detected"
-                ),
-                transform=ax.transAxes,
-                ha="right",
-                va="top",
-                fontsize=7,
-                color="#64748b",
-            )
             continue
         selected = _select_panel_callouts(panel, items, max_callouts)
         for index, event in enumerate(selected):
@@ -946,7 +1000,7 @@ def _annotate_events(
                 y = float(matches.iloc[0]) if not matches.empty else 0.0
             elif panel == "precipitation" and event["kind"] == "spi3_dry":
                 ax.text(
-                    0.99,
+                    0.96,
                     0.97 - 0.12 * index,
                     event["text"],
                     transform=ax.transAxes,
@@ -974,7 +1028,7 @@ def _annotate_events(
             ax.text(
                 0.99,
                 0.08,
-                f"+{len(items) - len(selected)} more; see aligned CSV",
+                f"{len(items) - len(selected)} more periods in event summary",
                 transform=ax.transAxes,
                 ha="right",
                 va="top",
@@ -1008,6 +1062,12 @@ def render_dashboard(
     )
     fig.patch.set_facecolor("#f8fafc")
     axes = dict(zip(("ndvi", "precipitation", "temperature", "gdd"), raw_axes))
+    captions = build_panel_captions(
+        aligned,
+        observations,
+        spi_context,
+        dry_event_threshold=float(spi_config.get("dry_event_threshold", -1.0)),
+    )
     for ax in raw_axes:
         ax.set_facecolor("white")
         ax.grid(True, axis="y", alpha=0.22)
@@ -1031,7 +1091,7 @@ def render_dashboard(
             for start, end in ndvi_gap_ranges
             if end - start > pd.Timedelta(days=1)
         ],
-        label=f"NDVI gap >{ndvi_max_gap_days} d; integral excluded",
+        label=f"Plant-cover total not estimated across gaps >{ndvi_max_gap_days} days",
         color="#b45309",
     )
     for segment in segments:
@@ -1053,7 +1113,7 @@ def render_dashboard(
         s=18,
         color="#166534",
         zorder=3,
-        label="Cumulative NDVI-days (estimated between scenes)",
+        label="Accumulated plant-cover readings (estimated between images)",
     )
     observed = observations.set_index("date")
     ndvi_raw_ax.plot(
@@ -1063,7 +1123,7 @@ def render_dashboard(
         ms=4,
         linestyle="None",
         color="#2563eb",
-        label="Observed field mean NDVI",
+        label="Satellite plant-cover reading",
     )
     for left, right in zip(observations.to_dict("records"), observations.iloc[1:].to_dict("records")):
         gap = (right["date"] - left["date"]).days
@@ -1075,9 +1135,10 @@ def render_dashboard(
                 alpha=0.55,
                 lw=0.9,
             )
-    ndvi_cumulative_ax.set_ylabel("Cumulative NDVI-days\n(trapezoid estimate)", color="#166534")
-    ndvi_raw_ax.set_ylabel("Observed field mean NDVI", color="#2563eb")
-    ndvi_cumulative_ax.set_title("NDVI accumulation", loc="left", fontsize=10, fontweight="bold")
+    ndvi_cumulative_ax.set_ylabel("Accumulated plant-cover reading\n(estimated)", color="#166534")
+    ndvi_raw_ax.set_ylabel("Satellite plant-cover reading", color="#2563eb")
+    ndvi_cumulative_ax.set_title("Satellite plant cover", loc="left", fontsize=10, fontweight="bold")
+    ndvi_cumulative_ax.set_title(captions["ndvi"], loc="right", x=0.97, fontsize=7.5, color="#334155")
     lines1, labels1 = ndvi_cumulative_ax.get_legend_handles_labels()
     lines2, labels2 = ndvi_raw_ax.get_legend_handles_labels()
     ndvi_cumulative_ax.legend(lines1 + lines2, labels1 + labels2, loc="upper left", fontsize=7)
@@ -1090,7 +1151,7 @@ def render_dashboard(
         width=0.85,
         color="#60a5fa",
         alpha=0.8,
-        label="Daily precipitation",
+        label="Daily rain",
     )
     rain_threshold = float(event_thresholds["heavy_rain_mm_day"])
     precip_ax.axhline(
@@ -1098,10 +1159,11 @@ def render_dashboard(
         color="#b91c1c",
         ls=":",
         lw=1,
-        label=f"Heavy-rain event threshold ({rain_threshold:g} mm/day)",
+        label=f"Heavy-rain guide ({rain_threshold:g} mm/day)",
     )
-    precip_ax.set_ylabel("Precipitation (mm/day)")
+    precip_ax.set_ylabel("Daily rain (mm)")
     precip_ax.set_title("Precipitation", loc="left", fontsize=10, fontweight="bold")
+    precip_ax.set_title(captions["precipitation"], loc="right", x=0.97, fontsize=7.5, color="#334155")
     if spi_context is not None:
         spi_legend_added = False
         for spi_row in spi_context.itertuples(index=False):
@@ -1113,7 +1175,7 @@ def render_dashboard(
                     lw=0.9,
                     alpha=0.7,
                     label=(
-                        "Dry SPI-3 (NASA POWER; 1991–2020 baseline)"
+                        "3-month rainfall much lower than usual (1991–2020)"
                         if not spi_legend_added
                         else "_nolegend_"
                     ),
@@ -1134,7 +1196,7 @@ def render_dashboard(
         aligned["precip_cumulative_mm"],
         color="#1d4ed8",
         lw=1.8,
-        label="Cumulative precipitation",
+        label="Rain total to date",
     )
     precip_cumulative_ax.set_ylabel("Cumulative precipitation (mm)")
     p1, l1 = precip_ax.get_legend_handles_labels()
@@ -1149,7 +1211,7 @@ def render_dashboard(
     _shade_missing_ranges(
         temp_ax,
         temperature_gaps,
-        label="Missing daily temperature",
+        label="Missing daily temperature readings",
     )
     temp_ax.fill_between(
         aligned.index,
@@ -1157,11 +1219,11 @@ def render_dashboard(
         aligned["T2M_MAX"].to_numpy(dtype="float64"),
         color="#fca5a5",
         alpha=0.28,
-        label="Tmin–Tmax range",
+        label="Daily high–low range",
     )
-    temp_ax.plot(aligned.index, aligned["T2M"], color="#0f766e", lw=1.3, label="Daily mean (T2M)")
-    temp_ax.plot(aligned.index, aligned["T2M_MAX"], color="#dc2626", lw=0.7, alpha=0.65, label="Tmax")
-    temp_ax.plot(aligned.index, aligned["T2M_MIN"], color="#2563eb", lw=0.7, alpha=0.65, label="Tmin")
+    temp_ax.plot(aligned.index, aligned["T2M"], color="#0f766e", lw=1.3, label="Daily average")
+    temp_ax.plot(aligned.index, aligned["T2M_MAX"], color="#dc2626", lw=0.7, alpha=0.65, label="Daily high")
+    temp_ax.plot(aligned.index, aligned["T2M_MIN"], color="#2563eb", lw=0.7, alpha=0.65, label="Daily low")
     hot_threshold = float(event_thresholds["hot_tmax_c"])
     cool_threshold = float(event_thresholds["cool_t2m_c"])
     temp_ax.axhline(
@@ -1169,17 +1231,18 @@ def render_dashboard(
         color="#b91c1c",
         ls=":",
         lw=1,
-        label=f"Hot-day threshold (Tmax {hot_threshold:g}°C)",
+        label=f"Hot-day guide (daily high {hot_threshold:g}°C)",
     )
     temp_ax.axhline(
         cool_threshold,
         color="#475569",
         ls="--",
         lw=0.8,
-        label=f"Cool-period threshold (T2M {cool_threshold:g}°C)",
+        label=f"Cool-period guide (daily average {cool_threshold:g}°C)",
     )
     temp_ax.set_ylabel("Temperature (°C)")
     temp_ax.set_title("Temperature and extremes", loc="left", fontsize=10, fontweight="bold")
+    temp_ax.set_title(captions["temperature"], loc="right", x=0.97, fontsize=7.5, color="#334155")
     temperature_handles, temperature_labels = temp_ax.get_legend_handles_labels()
     temp_ax.legend(temperature_handles, temperature_labels, loc="upper left", fontsize=7, ncol=3)
 
@@ -1191,7 +1254,7 @@ def render_dashboard(
     _shade_missing_ranges(
         gdd_ax,
         gdd_gaps,
-        label="Missing Tmin/Tmax; cumulative GDD stops",
+        label="Missing temperatures; heat total stops",
     )
     gdd_ax.plot(
         aligned.index,
@@ -1199,12 +1262,13 @@ def render_dashboard(
         color="#a16207",
         lw=2.0,
         label=(
-            f"Cumulative GDD (base {gdd_parameters['base_temp_c']}°C, "
-            f"cap {gdd_parameters['max_temp_c']}°C)"
+            f"Accumulated warmth (base {gdd_parameters['base_temp_c']}°C, "
+            f"high capped at {gdd_parameters['max_temp_c']}°C)"
         ),
     )
-    gdd_ax.set_ylabel("Cumulative GDD (°C-day)")
-    gdd_ax.set_title("Cumulative growing degree days", loc="left", fontsize=10, fontweight="bold")
+    gdd_ax.set_ylabel("Accumulated warmth (degree-days)")
+    gdd_ax.set_title("Seasonal warmth for crop growth", loc="left", fontsize=10, fontweight="bold")
+    gdd_ax.set_title(captions["gdd"], loc="right", x=0.97, fontsize=7.5, color="#334155")
     gdd_handles, gdd_labels = gdd_ax.get_legend_handles_labels()
     gdd_ax.legend(gdd_handles, gdd_labels, loc="upper left", fontsize=7)
 
@@ -1227,9 +1291,9 @@ def render_dashboard(
         0.966,
         (
             f"{window_start:%b %-d}–{window_end:%b %-d} | "
-            f"{len(observations)} sparse Sentinel observations; "
-            f"max gap {maximum_observation_gap} d; integral starts "
-            f"{observations['date'].iloc[0]:%b %-d}; no daily NDVI imputation"
+            f"{len(observations)} satellite images; largest gap "
+            f"{maximum_observation_gap} days; plant-cover total starts "
+            f"{observations['date'].iloc[0]:%b %-d}; no daily readings estimated"
         ),
         ha="left",
         fontsize=8.5,
