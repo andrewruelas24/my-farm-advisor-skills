@@ -152,58 +152,39 @@ head -1 "$RUNTIME_ROOT/growers/assignment-illinois-grower/farms/illinois-demo-fa
 
 ## Assignment 3: seasonal field dashboard
 
-**Workflow:** Seasonal Dashboard in
-`my-farm-advisor/eda/eda-seasonal-dashboard/`. It renders shared-date NDVI,
+**Workflow:** Seasonal Dashboard
+(`my-farm-advisor/eda/eda-seasonal-dashboard/`) renders aligned seasonal NDVI,
 precipitation, temperature/extremes, and cumulative-GDD panels.
 
-**Prototype:** field `il-r1`, 2023, CDL Corn (code 1). Crop is selected from
-the CDL composition table separately for each field-year.
+**Selection:** field `il-r1`, prototype year 2023, CDL Corn (code 1); the crop
+is resolved separately for each year. The seasonal window is April 1–October
+31 (214 days).
 
-**Inputs** (paths relative to `data-pipeline/`):
-- Field metadata and boundary:
-  `growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/field.json`
-  and `growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/boundary/field_boundary.geojson`
-- CDL composition:
-  `growers/assignment-illinois-grower/farms/illinois-demo-farm/derived/tables/illinois_demo_cdl_2019_2023_full_composition.csv`
-- NASA POWER daily weather:
-  `growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/weather/daily_weather.csv`
-- Sentinel-2 NDVI and matching SCL, when available:
-  `growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/satellite/sentinel/<year>/*/*_{ndvi,scl}.tif`
+**Inputs** (relative to `data-pipeline/`), under
+`growers/assignment-illinois-grower/farms/illinois-demo-farm/`:
+- `derived/tables/illinois_demo_cdl_2019_2023_full_composition.csv`
+- `fields/il-r1/field.json` and `fields/il-r1/boundary/field_boundary.geojson`
+- `fields/il-r1/weather/daily_weather.csv`
+- `fields/il-r1/satellite/sentinel/<year>/*/*_ndvi.tif` and matching `*_scl.tif`
+- SPI cache: `eda/seasonal-dashboard/spi_precip_daily_1991_2025.csv`
 
-The weather metrics are daily and cumulative precipitation (`PRECTOTCORR`),
-daily mean/minimum/maximum temperature (`T2M`, `T2M_MIN`, `T2M_MAX`), and
-cumulative GDD. GDD uses a 10°C base, 30°C Tmax cap, and capped-mean method:
-`max(0, ((min(Tmax, 30) + max(Tmin, 10)) / 2) - 10)`. NDVI accumulation is
-trapezoidal between scenes no more than 45 days apart; there is no daily NDVI
-imputation.
+**Weather metrics:** daily/cumulative `PRECTOTCORR`, daily `T2M`, `T2M_MIN`,
+and `T2M_MAX`, plus cumulative capped-mean GDD (10°C base; 30°C Tmax cap).
+Precipitation is in mm/day, temperature in °C, and GDD in °C-days.
+
+**Dashboard image** (relative to `data-pipeline/`):
+`eda/seasonal-dashboard/il-r1_2023_seasonal_dashboard.png`
 
 **Rerun** from the repository root:
 
 ```bash
 export DATA_PIPELINE_DATA_ROOT=/home/coder/my-farm-advisor-runtime
-# Fetch the separate SPI cache if it is missing or needs refreshing.
 python3 my-farm-advisor/eda/eda-seasonal-dashboard/scripts/fetch_spi_history.py
 python3 my-farm-advisor/eda/eda-seasonal-dashboard/scripts/seasonal_dashboard.py --year 2023
-# Run this field for all configured years: 2021, 2022, and 2023.
-python3 my-farm-advisor/eda/eda-seasonal-dashboard/scripts/seasonal_dashboard.py --all-supported-years
 ```
 
-Generated under `$DATA_PIPELINE_DATA_ROOT/data-pipeline/eda/seasonal-dashboard/`:
-`il-r1_2023_seasonal_dashboard.png` and
-`il-r1_2023_event_summary.json`. The summary includes measured event values,
-units, dates, panel, callout text, and whether each callout is shown. The
-inspected runtime also has 2021 and 2022 PNG/CSV outputs; their event-summary
-JSON files are not currently present. SPI history is cached separately at
-`eda/seasonal-dashboard/spi_precip_daily_1991_2025.csv`.
-
-Optional SPI-3 uses NASA POWER daily point `PRECTOTCORR`, rolling three-month
-totals, and calendar-ending-month Gamma maximum-likelihood fits with zero
-probability adjustment against the 1991–2020 baseline. It is meteorological
-precipitation context, not field soil moisture or crop stress. Sentinel
-observations are sparse (six in-season scenes for 2023); the supported years
-stop at 2023 because the available CDL table ends there, despite weather
-coverage through 2025. Soybean GDD is generic thermal time, not a crop-stage
-prediction.
-
-Run the focused checks with
-`python3 -m pytest my-farm-advisor/eda/eda-seasonal-dashboard/tests`.
+SPI-3 uses NASA POWER daily point `PRECTOTCORR` with a 1991–2020 baseline; it
+is precipitation context, not soil moisture. Sentinel coverage is sparse (six
+in-season scenes for 2023); NDVI is scene-only, and weather is sampled at one
+POWER point. CDL coverage limits supported years to 2021–2023.
+See [selection.yaml](selection.yaml) for configured metrics and thresholds.
