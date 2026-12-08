@@ -1,0 +1,100 @@
+selection:
+  grower_slug: assignment-illinois-grower
+  farm_slug: illinois-demo-farm
+  field_slug: il-r1
+  field_id: IL_R1
+  source_record_field_id: il-r1
+  display_name: il-r1
+  prototype_year: 2023
+  crop:
+    name: Corn
+    cdl_code: 1
+    assignment_rule: "For each field-year, select the CDL row with the greatest pct."
+  seasonal_window:
+    start: "04-01"
+    end: "10-31"
+    expected_weather_days: 214
+  supported_years:
+    # Intersection of field-year CDL table coverage, Sentinel NDVI, and weather.
+    - 2021
+    - 2022
+    - 2023
+
+analysis:
+  units:
+    precipitation: "mm/day"
+    temperature: "degC"
+    gdd: "degC-day"
+    ndvi_accumulation: "NDVI-day"
+  ndvi:
+    accumulation: trapezoidal_between_observations
+    max_gap_days: 45
+  gdd_by_crop:
+    corn:
+      base_temp_c: 10
+      max_temp_c: 30
+      method: capped_mean
+    soybeans:
+      base_temp_c: 10
+      max_temp_c: 30
+      method: capped_mean_generic_thermal_time
+  events:
+    heavy_rain_mm_day: 25
+    hot_tmax_c: 32
+    hot_min_consecutive_days: 2
+    cool_t2m_c: 15
+    cool_min_consecutive_days: 3
+    ndvi_dip_delta: 0.15
+    rapid_ndvi_rise_delta: 0.15
+    rapid_ndvi_rise_min_rate_per_day: 0.01
+    max_callouts_per_panel: 3
+  spi:
+    enabled: true
+    source: "NASA POWER daily point API (PRECTOTCORR)"
+    parameter: PRECTOTCORR
+    units: "mm/day"
+    time_standard: lst
+    accumulation_months: 3
+    history_start_year: 1991
+    history_end_year: 2025
+    baseline_start_year: 1991
+    baseline_end_year: 2020
+    method: gamma_mle_zero_probability_by_ending_month
+    minimum_baseline_samples_per_month: 30
+    dry_event_threshold: -1.0
+
+runtime:
+  root: "${DATA_PIPELINE_DATA_ROOT}/data-pipeline"
+  output_dir: "eda/seasonal-dashboard"
+  spi_history_csv: "eda/seasonal-dashboard/spi_precip_daily_1991_2025.csv"
+  inputs:
+    field_metadata: "growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/field.json"
+    field_boundary: "growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/boundary/field_boundary.geojson"
+    cdl_composition_table: "growers/assignment-illinois-grower/farms/illinois-demo-farm/derived/tables/illinois_demo_cdl_2019_2023_full_composition.csv"
+    weather_csv: "growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/weather/daily_weather.csv"
+    sentinel_ndvi_glob: "growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/satellite/sentinel/{year}/*/*_ndvi.tif"
+    sentinel_scl_glob: "growers/assignment-illinois-grower/farms/illinois-demo-farm/fields/il-r1/satellite/sentinel/{year}/*/*_scl.tif"
+
+audit:
+  cdl_dominant_by_year:
+    2021: {name: Corn, code: 1, pixel_count: 1856, pct: 98.78}
+    2022: {name: Soybeans, code: 5, pixel_count: 1859, pct: 98.94}
+    2023: {name: Corn, code: 1, pixel_count: 1845, pct: 98.19}
+  prototype_sentinel:
+    source: Sentinel-2 L2A
+    seasonal_observation_count: 6
+    first_date: "2023-05-10"
+    last_date: "2023-10-02"
+    max_between_observation_gap_days: 40
+    valid_ndvi_pixels_per_scene: 14928
+    total_raster_pixels_per_scene: 32562
+    note: "The valid-pixel fraction is raster-footprint coverage, not a cloud-free field-area estimate."
+  prototype_weather:
+    source: NASA POWER
+    date_range: ["2023-01-01", "2023-12-31"]
+    seasonal_unique_days: 214
+    seasonal_missing_days: 0
+    seasonal_duplicate_days: 0
+    missing_precipitation_values: 0
+    missing_tmin_values: 0
+    missing_tmax_values: 0

@@ -4,6 +4,7 @@ Open these guides when analyzing agricultural datasets, comparing conditions, or
 
 - [Explore Guide](eda-explore/GUIDE.md) - first-pass inspection and summaries
 - [Field-Level EDA](eda-field-level/GUIDE.md) - static, field-level comparisons across boundaries, CDL, and weather
+- [Seasonal Dashboard](eda-seasonal-dashboard/README.md) - field-year selection and seasonal vegetation/weather dashboard workflow
 - [Compare Guide](eda-compare/GUIDE.md) - grouped and category comparisons
 - [Correlate Guide](eda-correlate/GUIDE.md) - pairwise and multivariate relationships
 - [Time Series Guide](eda-time-series/GUIDE.md) - seasonal and longitudinal views
