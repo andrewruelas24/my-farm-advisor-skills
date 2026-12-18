@@ -26,11 +26,14 @@ fsspec[http]>=2024.3
 matplotlib>=3.8
 seaborn>=0.13
 contextily>=1.6
+plotly>=7.2
+dash>=4.5
 
 # General utilities
 requests>=2.31
 beautifulsoup4>=4.12
 python-dotenv>=1.0
+PyYAML>=6.0
 
 # Optional extra (crop-rotation model layer; NOT installed by default because
 # it pulls torch):
